@@ -144,13 +144,11 @@ check_boot_state() {
 
 container_env_has() {
   local container="$1" variable="$2"
-  in_sandbox "docker inspect $container --format '{{range .Config.Env}}{{println .}}{{end}}'" \
-    | grep -qx "$variable"
+  grep -qx "$variable" <<<"$(in_sandbox "docker inspect $container --format '{{range .Config.Env}}{{println .}}{{end}}'")"
 }
 
 check_mcp_status() {
-  in_sandbox "$(mcp_request_command tools/call '{"name":"localstack-management","arguments":{"action":"status"}}')" \
-    | grep -q 'currently running'
+  grep -q 'currently running' <<<"$(in_sandbox "$(mcp_request_command tools/call '{"name":"localstack-management","arguments":{"action":"status"}}')")"
 }
 
 check_host_port() {

@@ -167,5 +167,5 @@ Buildx builder. The `docker` driver without the containerd image store
 ```console
 $ docker buildx create --name lskit --driver docker-container --bootstrap
 $ BUILDX_BUILDER=lskit sbx run -e LOCALSTACK_AUTH_TOKEN \
-    docker.io/docker/sbx-kit-claude:2.1.278 --kit ./kits/localstack .
+    docker.io/sbx/claude:2.1.341 --kit ./kits/localstack .
 ```

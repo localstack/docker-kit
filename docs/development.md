@@ -5,9 +5,8 @@
 ```text
 kits/
   localstack/            the mixin (sbx-kit-localstack)
-    localstack.yaml      kit descriptor: args, network rules, hooks, context
+    localstack.yaml      kit descriptor: args, network rules, hooks, agent context
     localstack.dockerfile  tools under /opt/localstack-kit
-    context.md           instructions for the agent
     files/bin/           lstk wrapper, startup hook (lskit-start), boot state
                          (lskit-status), MCP launcher and registration, shims
     files/etc/           shell snippet that keeps LocalStack names off the proxy

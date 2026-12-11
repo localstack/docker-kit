@@ -18,7 +18,7 @@ args:
     description: LocalStack image that lstk starts. The default is the latest release.
 
 kits:
-  - ref: docker.io/docker/sbx-kit-claude:2.1.278
+  - ref: docker.io/sbx/claude:2.1.341
   - ref: docker.io/localstack/sbx-kit-localstack:0.0.0
     args:
       localstack_image: ${{ kit.args.localstack_image }}

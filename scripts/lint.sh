@@ -18,7 +18,7 @@ main() {
 
 shell_scripts() {
   git ls-files | while IFS= read -r file; do
-    if [[ -f "$file" && ! -L "$file" ]] && head -n 1 "$file" | grep -q -E '^#!.*(bash|/sh)$|^# shellcheck shell='; then
+    if [[ -f "$file" && ! -L "$file" ]] && grep -q -E '^#!.*(bash|/sh)$|^# shellcheck shell=' <<<"$(head -n 1 "$file")"; then
       echo "$file"
     fi
   done

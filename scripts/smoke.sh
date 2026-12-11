@@ -116,14 +116,13 @@ check_mcp_tools() {
 # localhost.localstack.cloud. The LocalStack DNS server resolves the name
 # there, so this check fails if that server did not start.
 check_mcp_aws_client() {
-  in_sandbox "$(mcp_request_command tools/call '{"name":"localstack-aws-client","arguments":{"command":"s3 ls"}}')" \
-    | grep -q lskit-smoke
+  grep -q lskit-smoke <<<"$(in_sandbox "$(mcp_request_command tools/call '{"name":"localstack-aws-client","arguments":{"command":"s3 ls"}}')")"
 }
 
 check_mcp_registration() {
   case "$agent" in
-    claude) in_sandbox 'claude mcp list' | grep -q '^localstack:' ;;
-    codex) in_sandbox 'codex mcp list' | grep -q 'localstack' ;;
+    claude) grep -q '^localstack:' <<<"$(in_sandbox 'claude mcp list')" ;;
+    codex) grep -q 'localstack' <<<"$(in_sandbox 'codex mcp list')" ;;
   esac
 }
 
@@ -133,8 +132,7 @@ check_mcp_with_codex_env() {
   local request
   request="$(mcp_request_command tools/call '{"name":"localstack-management","arguments":{"action":"status"}}')"
   in_sandbox 'grep -q "^env_vars = \[\"LOCALSTACK_AUTH_TOKEN\"" ~/.codex/config.toml' || return 1
-  in_sandbox "env -i HOME=\"\$HOME\" PATH=\"\$PATH\" USER=\"\$USER\" LOCALSTACK_AUTH_TOKEN=\"\$LOCALSTACK_AUTH_TOKEN\" bash -c $(printf %q "$request")" \
-    | grep -q 'currently running'
+  grep -q 'currently running' <<<"$(in_sandbox "env -i HOME=\"\$HOME\" PATH=\"\$PATH\" USER=\"\$USER\" LOCALSTACK_AUTH_TOKEN=\"\$LOCALSTACK_AUTH_TOKEN\" bash -c $(printf %q "$request")")"
 }
 
 check_restart() {
