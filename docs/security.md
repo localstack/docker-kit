@@ -17,15 +17,31 @@ This page tells you what the kit isolates, what it does not isolate, and why.
 
 The agent can read the LocalStack auth token. The kit cannot prevent this.
 
-Docker Sandboxes can keep a credential on the host and add it to outgoing
-requests as an HTTP header. This does not work for LocalStack, for two
-reasons:
+Docker Sandboxes can keep a credential on the host with
+`sbx secret set-custom`. The sandbox then gets a placeholder value, and the
+proxy replaces the placeholder with the credential in the headers of
+outgoing requests. The proxy does not change request bodies. This does not
+work for LocalStack, for three reasons:
 
 1. LocalStack sends the token in the JSON body of the license request to
    `api.localstack.cloud`, not in a header.
 2. LocalStack also uses the token in the container. It uses the token to
-   check the cached license and to decrypt LocalStack code. A placeholder
-   value fails these steps.
+   check the cached license, and it makes the key that decrypts LocalStack
+   code from the token. A placeholder value fails these steps.
+3. lstk sends the token to `api.localstack.cloud` as a base64 value in the
+   `Authorization` header. The proxy cannot find the placeholder in that
+   value.
+
+Do not store the token with `sbx secret set-custom`. LocalStack does not
+start with the placeholder value.
+
+The kit can use the secret store only after changes to LocalStack and lstk:
+
+- LocalStack sends the token only in a request header.
+- The license server gives a decryption key that LocalStack can use without
+  the token.
+- lstk sends the token in a header without encoding, or does not need the
+  token to start LocalStack.
 
 The token gets into the sandbox from `sbx run -e LOCALSTACK_AUTH_TOKEN`.
 `sbx` stores it with the sandbox. The agent runs with `sudo` and Docker
