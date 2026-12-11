@@ -90,3 +90,4 @@ Lessons from building the kits in this repo. Scopes for commits here: kit, scrip
 - A repository ruleset cannot list the GitHub Actions app as a bypass actor (GitHub rejects it), so GITHUB_TOKEN cannot create a protected v* tag. The release workflow pushes the tag with a deploy key from the release environment, and deploy keys bypass the tag ruleset.
 - The docker-push and release environments accept only main. A tag pattern there lets anyone who can create that tag reach the secrets.
 - scripts/lint.sh checks only files that git tracks. Run git add on a new script before you lint it, or CI finds what the local run missed.
+- Docker moved its agent kits from docker/sbx-kit-claude and docker/sbx-kit-codex to docker.io/sbx/claude and docker.io/sbx/codex. The old repositories give "pull access denied" even when you are signed in. If a set build cannot resolve an agent kit, look for the kit under docker.io/sbx/ (sbx lists the names in its binary).

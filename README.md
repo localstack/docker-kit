@@ -183,7 +183,7 @@ You can add the mixin to a v3 workload yourself. The built-in shortcuts, such
 as `sbx run claude`, use v2 kits and do not accept v3 mixins.
 
 ```console
-$ sbx run -e LOCALSTACK_AUTH_TOKEN docker.io/docker/sbx-kit-claude:2.1.278 \
+$ sbx run -e LOCALSTACK_AUTH_TOKEN docker.io/sbx/claude:2.1.341 \
     --kit docker.io/localstack/sbx-kit-localstack:0.1.0 .
 ```
 
