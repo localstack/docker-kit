@@ -122,6 +122,25 @@ capabilities:
           - "::1/128"
           - host.docker.internal
 
+  # The token stays on the host. The sandbox gets a sentinel in
+  # LOCALSTACK_AUTH_TOKEN, and the proxy sets the real token on requests to
+  # api.localstack.cloud. Optional, so -e LOCALSTACK_AUTH_TOKEN still works
+  # when no secret is bound. LocalStack activates only with the real token
+  # today; see docs/specs/auth-token-secret-store.md.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: LocalStack auth token for license activation
+    config:
+      service: localstack
+      phase: runtime
+      apiKey:
+        name: LOCALSTACK_AUTH_TOKEN
+        proxyManaged: true
+        inject:
+          - domain: api.localstack.cloud
+            header: Authorization
+            format: "Bearer %s"
+
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
