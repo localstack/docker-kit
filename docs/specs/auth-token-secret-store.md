@@ -82,9 +82,9 @@ capabilities:
   value `proxy-managed`. The v3 specification says only that sbx should set a
   sentinel that is not empty.
 - For a request to an `inject` domain, the proxy writes the header with the
-  real value. The documentation says that the proxy "overwrites the auth
-  header". It does not say if the proxy adds the header when the request does
-  not have one.
+  real value. It overwrites the header that the request has, and it adds the
+  header when the request has none (see
+  [Verified behaviour](#verified-behaviour)).
 - `scheme: basic` with `username` makes the proxy write a Basic header.
   sbx requires a `username` that is not empty. The platform API ignores the
   user name (see [Verified behaviour](#verified-behaviour)).
@@ -180,6 +180,10 @@ Kit credential in a sandbox:
   and creates the sandbox. With `-e LOCALSTACK_AUTH_TOKEN=<value>`, the
   sandbox gets `<value>`.
 - The real token is not in `/proc/*/environ`, `/etc`, `/opt`, or `/home`.
+- With a binding, `GET /v1/cloudpods` from the sandbox gets 200 with no
+  header, and 200 with `Authorization: Basic base64(":proxy-managed")`. The
+  proxy adds the header when the request has none, and it overwrites a Basic
+  header that has the sentinel.
 - lstk start fails with `License validation failed`, and `lskit-status`
   shows `failed`.
 - `sbx secret set localstack` stores a service secret with that name. The
@@ -339,15 +343,10 @@ agent cannot use the token. `docs/security.md` must describe this limit.
 
 1. What does the emulator do with the token in the cached license check? Can
    it do this without the token value?
-2. Does the proxy overwrite an `Authorization` header that the request
-   already has, and does it add the header when the request has none? The
-   Docker documentation says that it "overwrites the auth header". Test this
-   with a binding: `curl` from the sandbox with a Basic sentinel header, and
-   with no header, must both get 200 from `GET /v1/cloudpods`.
-3. When a binding exists, does `-e LOCALSTACK_AUTH_TOKEN` still set the
+2. When a binding exists, does `-e LOCALSTACK_AUTH_TOKEN` still set the
    variable, or does the sentinel replace it?
-4. Can the emulator container reach the forward proxy at the address in the
+3. Can the emulator container reach the forward proxy at the address in the
    sandbox `HTTPS_PROXY`, or does it need a different address?
-5. Will the v3 sentinel stay `proxy-managed`?
-6. Which team owns each change: platform API, licensing, emulator, lstk, MCP
+4. Will the v3 sentinel stay `proxy-managed`?
+5. Which team owns each change: platform API, licensing, emulator, lstk, MCP
    server?
