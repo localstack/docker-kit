@@ -10,38 +10,104 @@ This page tells you what the kit isolates, what it does not isolate, and why.
 | Your AWS accounts | Partly | The sandbox gets no AWS credentials. The AWS tools point at LocalStack. The kit does not block AWS endpoints. |
 | A LocalStack or other service on your host | Yes, with `sbx` 0.51 | The kit denies loopback names and loopback addresses at the sandbox proxy. `sbx` also refuses a name that resolves to a loopback address. |
 | Your agent credentials | Yes | Docker Sandboxes keeps them on the host. The sandbox gets a placeholder. |
-| Your LocalStack auth token | No | The token must be in the sandbox. The agent can read it. |
+| Your LocalStack auth token | No, with `-e` | LocalStack needs the token in the sandbox today. The agent can read it. The kit declares the token for the `sbx` secret store, but LocalStack cannot start that way yet. |
 | The sandbox, from files in the workspace | Partly | The agent runs code from the workspace, and a project lstk config runs at boot. The kit limits the images that a project config can start. |
 
 ## LocalStack auth token
 
-The agent can read the LocalStack auth token. The kit cannot prevent this.
+The kit declares the token as a credential that the sandbox proxy manages
+(`credential@1`, service `localstack`, `proxyManaged: true`). With this
+setup, the token stays in the `sbx` secret store on your host. The sandbox
+gets only the sentinel value `proxy-managed` in `LOCALSTACK_AUTH_TOKEN`.
+The proxy writes the real token into outgoing requests to
+`api.localstack.cloud`.
 
-Docker Sandboxes can keep a credential on the host with
-`sbx secret set-custom`. The sandbox then gets a placeholder value, and the
-proxy replaces the placeholder with the credential in the headers of
-outgoing requests. The proxy does not change request bodies. This does not
-work for LocalStack, for three reasons:
+LocalStack cannot start with the sentinel today. Thus, the
+[quick start](../README.md#quick-start) puts the token into the sandbox with
+`-e LOCALSTACK_AUTH_TOKEN`. Use the secret store only to test the
+proxy-managed setup.
 
-1. LocalStack sends the token in the JSON body of the license request to
-   `api.localstack.cloud`, not in a header.
-2. LocalStack also uses the token in the container. It uses the token to
-   check the cached license, and it makes the key that decrypts LocalStack
-   code from the token. A placeholder value fails these steps.
-3. lstk sends the token to `api.localstack.cloud` as a base64 value in the
-   `Authorization` header. The proxy cannot find the placeholder in that
-   value.
+### Keep the token in the secret store
 
-Do not store the token with `sbx secret set-custom`. LocalStack does not
-start with the placeholder value.
+1. Store the token on the host. Read it from standard input, so that it is
+   not in your shell history:
 
-The kit can use the secret store only after changes to LocalStack and lstk:
+   ```console
+   $ printf '%s' "$LOCALSTACK_AUTH_TOKEN" | sbx secret set localstack
+   ```
 
-- LocalStack sends the token only in a request header.
-- The license server gives a decryption key that LocalStack can use without
-  the token.
-- lstk sends the token in a header without encoding, or does not need the
-  token to start LocalStack.
+2. Create the sandbox in a terminal, without `-e LOCALSTACK_AUTH_TOKEN`:
+
+   ```console
+   $ sbx run --name ls-claude docker.io/localstack/sbx-localstack-claude:<version> .
+   ```
+
+3. Approve the `localstack` credential when `sbx` asks. `sbx` asks only in
+   an interactive terminal. It writes the approval to
+   `~/.config/sbx/credentials.yaml`:
+
+   ```yaml
+   bindings:
+     localstack:
+       apiKey:
+         domains:
+           - api.localstack.cloud
+   ```
+
+4. Make sure that the token is not in the sandbox. This command must print
+   `proxy-managed`:
+
+   ```console
+   $ sbx exec ls-claude bash -c 'echo "$LOCALSTACK_AUTH_TOKEN"'
+   ```
+
+On each HTTPS request from the sandbox to `api.localstack.cloud` through
+the forward proxy (`HTTPS_PROXY`), the proxy writes
+`Authorization: Basic` with the user name `localstack` and the real token.
+The platform API reads the token from the Basic header and ignores the user
+name. It does not accept the token as `Bearer`.
+
+The agent cannot read the token, but it can use it. Each request from the
+sandbox to `api.localstack.cloud` gets the real token, so the agent can call
+the platform API with the permissions of the token, for example to read or
+delete Cloud Pods. After you delete the sandbox, the token is not available
+to the agent.
+
+To remove the token, run `sbx secret rm localstack`, and remove the binding
+from `~/.config/sbx/credentials.yaml`.
+
+Without a binding, `sbx` shows warnings that the `localstack` credential was
+not injected, and it creates the sandbox. The credential is optional, so
+`-e LOCALSTACK_AUTH_TOKEN` continues to work.
+
+### Why LocalStack does not start with the sentinel
+
+The proxy changes request headers only. It does not change request bodies,
+and it does not decode base64 values. LocalStack uses the token in three
+places that the proxy does not reach:
+
+1. lstk and the emulator send the token in the JSON body of the license
+   request to `api.localstack.cloud`. The license server reads it only from
+   the body.
+2. The emulator makes the key that decrypts LocalStack code from the token.
+   A sentinel gives an incorrect key.
+3. The emulator container does not send its traffic through the sandbox
+   forward proxy.
+
+With the sentinel, `lskit-status` shows `failed`, and the start log shows
+`License validation failed`. The kit can start LocalStack with the token in
+the secret store only after these changes to LocalStack and lstk:
+
+- The license request takes the token from a request header.
+- The license server gives a decryption key that does not come from the
+  token.
+- The emulator sends its license requests through the forward proxy, and it
+  trusts the proxy CA.
+- lstk and the emulator accept the sentinel in their token format checks.
+
+[The auth token spec](specs/auth-token-secret-store.md) gives the details.
+
+### Token in the sandbox
 
 The token gets into the sandbox from `sbx run -e LOCALSTACK_AUTH_TOKEN`.
 `sbx` stores it with the sandbox. The agent runs with `sudo` and Docker

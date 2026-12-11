@@ -40,6 +40,12 @@ $ sbx settings set kit.allowedSources '["docker.io/","registry.example.com/local
 License validation failed ... invalid, inactive, or expired authentication token
 ```
 
+If `sbx exec <name> bash -c 'echo "$LOCALSTACK_AUTH_TOKEN"'` prints
+`proxy-managed`, the sandbox has the sentinel of the `sbx` secret store, not
+the token. LocalStack cannot start with the sentinel yet (see
+[Security](security.md#localstack-auth-token)). Create the sandbox again
+with `-e LOCALSTACK_AUTH_TOKEN`.
+
 Make sure that `LOCALSTACK_AUTH_TOKEN` holds the token itself. On macOS, the
 keychain entry of `lstk login` holds an encoded value
 (`go-keyring-base64:...`), not the token. To decode it:

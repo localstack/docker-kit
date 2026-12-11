@@ -195,7 +195,9 @@ time in the sandbox with `lskit-register-mcp claude` or
 
 - The kit supports local sandboxes. Docker Cloud Sandboxes are not
   supported.
-- The agent can read the LocalStack auth token. See [Security](docs/security.md).
+- The agent can read the LocalStack auth token. The kit declares the token
+  for the `sbx` secret store, but LocalStack cannot start with it there yet.
+  See [Security](docs/security.md#localstack-auth-token).
 - `sbx` 0.45 ignores the kit's request to keep the sandbox running, so
   LocalStack stops when you leave the agent.
 - The `--kit` and `--kit-arg` flags are experimental in `sbx` 0.45.
