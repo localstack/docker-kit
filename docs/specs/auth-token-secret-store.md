@@ -14,6 +14,21 @@ that the proxy does not change, and LocalStack uses the token value in the
 container. This spec gives the changes that each component must make so that
 the real token never enters the sandbox.
 
+## Proposed model from Docker
+
+The Docker Sandboxes team described the model:
+
+- The kit defines the hosts that the sandbox can reach, and these include the
+  host that authenticates the token.
+- Applications in the sandbox get a proxy-managed value, not the token.
+- The proxy adds the real token to the traffic as it goes through the proxy.
+  The token never enters the sandbox.
+
+The kit already allows `api.localstack.cloud:443` and
+`analytics.localstack.cloud:443`. sbx network rules match host names, not
+IP addresses, so the kit lists names. The changes below make LocalStack fit
+this model.
+
 ## Goals
 
 - The real token is not in the sandbox: not in the environment, files,
@@ -158,6 +173,10 @@ After changes 1 to 6 are released:
       docker.io/localstack/sbx-localstack-claude:<version> .
   ```
 
+- Make sure that the network policy allows each host that gets the token,
+  and that the secret uses the same hosts (`--host`). Today this is only
+  `api.localstack.cloud`. If a component sends the token to another host,
+  add that host to both.
 - Set the minimum LocalStack and lstk versions. `lskit-start` records a
   clear status when the token is a placeholder and the LocalStack image is
   older than the minimum version.
@@ -212,3 +231,7 @@ agent cannot use the token. `docs/security.md` must describe this limit.
    asks the user for the token on the first run?
 5. Which team owns each change: platform API, licensing, emulator, lstk, MCP
    server?
+6. Is the proxy-managed value from the Docker model the same as the
+   `set-custom` placeholder, or a fixed value such as `proxy_managed`? A
+   fixed value affects the choice in
+   [Placeholder format](#4-placeholder-format).
