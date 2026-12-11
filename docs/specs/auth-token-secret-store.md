@@ -11,8 +11,9 @@ the real token into outgoing requests.
 
 The kit cannot do this alone. LocalStack and lstk send the token in places
 that the proxy does not change, and LocalStack uses the token value in the
-container. This spec gives the changes that each component must make so that
-the real token never enters the sandbox.
+container. Also, the LocalStack container does not send its requests through
+the proxy path that adds credentials. This spec gives the changes that each
+component must make so that the real token never enters the sandbox.
 
 ## Proposed model from Docker
 
@@ -46,20 +47,75 @@ this model.
 - Stop the agent from using the placeholder. See
   [Remaining risk](#remaining-risk).
 
-## How sbx custom secrets work
+## How sbx adds credentials
 
-Facts from `sbx secret set-custom --help` (sbx 0.55, experimental command):
+Sources: the Docker Sandboxes documentation
+([Credentials](https://docs.docker.com/ai/sandboxes/configuration/credentials/),
+[Architecture](https://docs.docker.com/ai/sandboxes/architecture/),
+[Troubleshooting](https://docs.docker.com/ai/sandboxes/troubleshooting/)),
+the [credential@1 capability](https://github.com/docker/sandbox-kit-spec/blob/main/docs/spec/capabilities/com.docker.sandbox/credential@1.md)
+of the kit specification, and `sbx secret set-custom --help` (sbx 0.55).
+
+### Kit credential (credential@1)
+
+A kit can declare the credential that it needs. The user binds a stored
+secret to it. The kit cannot name where the secret is stored.
+
+```yaml
+capabilities:
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: localstack
+      phase: runtime
+      apiKey:
+        name: LOCALSTACK_AUTH_TOKEN
+        proxyManaged: true
+        inject:
+          - domain: api.localstack.cloud
+            header: Authorization
+            format: "Bearer %s"
+```
+
+- With `proxyManaged: true`, the real value stays on the host. The variable
+  in the sandbox holds a sentinel value. The v2 kit format sets the fixed
+  value `proxy-managed`. The v3 specification says only that sbx should set a
+  sentinel that is not empty.
+- For a request to an `inject` domain, the proxy writes the header with the
+  real value. The documentation says that the proxy "overwrites the auth
+  header". It does not say if the proxy adds the header when the request does
+  not have one.
+- `scheme: basic` with `username` makes the proxy write a Basic header. The
+  documentation does not say if an empty username is allowed.
+- Each `inject` domain must also be in the network allow list of the kit.
+- The user must approve a binding for the credential. sbx asks only in a
+  terminal. Without a binding, the sandbox starts without the credential.
+
+### Custom secret (sbx secret set-custom, experimental)
 
 - `sbx secret set-custom --host api.localstack.cloud --env LOCALSTACK_AUTH_TOKEN --value-stdin`
   stores the token on the host.
-- In the sandbox, `LOCALSTACK_AUTH_TOKEN` holds a placeholder value.
-- For a request to a host that `--host` names, the proxy replaces the
-  placeholder with the token. It does this only in the request headers that
-  `--header` names. The default headers are `Authorization`, `X-Api-Key`,
-  `Api-Key`, `X-Auth-Token`, `Private-Token`, `X-Goog-Api-Key`, and
-  `DD-API-KEY`.
-- The proxy does not change request bodies, URLs, or encoded header values.
-- `--placeholder` sets the placeholder value, or a template with `{rand}`.
+- In the sandbox, the variable holds a generated placeholder, for example
+  `sbx-cs-<rand>`.
+- For a request to a `--host` host, the proxy replaces the placeholder with
+  the token, "only in request headers". The default headers are
+  `Authorization`, `X-Api-Key`, `Api-Key`, `X-Auth-Token`, `Private-Token`,
+  `X-Goog-Api-Key`, and `DD-API-KEY`.
+
+### Rules for both
+
+- The proxy does not change request bodies or URLs. It does not decode
+  base64 header values.
+- Only the forward proxy adds credentials. A client must use the forward
+  proxy (`HTTPS_PROXY`). Traffic that goes through the transparent proxy does
+  not get credentials. The troubleshooting page names "a process in a Docker
+  container" as an example.
+- The forward proxy ends TLS with its own certificate. Containers of the
+  sandbox Docker Engine "don't inherit the sandbox's installed certificates".
+  They must trust the proxy CA. The sandbox gives the CA as
+  `PROXY_CA_CERT_B64`.
+- Credentials are added only to HTTPS requests, by default.
+- The proxy masks secret values in response headers and bodies. This is not
+  a guarantee.
 
 ## Current token flow
 
@@ -67,7 +123,8 @@ Facts from `sbx secret set-custom --help` (sbx 0.55, experimental command):
 | --- | --- | --- |
 | Emulator, license request | JSON body of `POST /v1/license/request` and `POST /v1/license/activate` (`credentials.token`) | No |
 | Emulator, code decryption | The decryption key is `sha256(token + license signature)` (`AESLicenseV1SecretDecoder`, scheme `LS1.0`) | No |
-| Emulator, token check | Format check with a regular expression and an MD5 checksum (`AuthToken.is_valid`) | Only if the placeholder has a valid format |
+| Emulator, token check | Format check with a regular expression and an MD5 checksum (`AuthToken.is_valid`) | No |
+| Emulator, network path | lstk passes only `CI` and `LOCALSTACK_*` variables to the container, so the container has no `HTTPS_PROXY` and no proxy CA. Its requests use the transparent proxy. | No |
 | Emulator, Cloud Pods and other platform calls | `Authorization: Basic base64(":" + token)` | No |
 | lstk, license check before start | JSON body of `POST /v1/license/request` | No |
 | lstk, platform calls (Cloud Pods, snapshots) | `Authorization: Basic base64(":" + token)` | No |
@@ -81,11 +138,12 @@ Code references, at the commits checked for this spec:
   `localstack-core/localstack/persistence/pods/remotes/remotes.py`,
   `localstack-pro-core/localstack/pro/core/utils/aws/aws_utils.py`
 - lstk `9aa0dbd`: `internal/api/client.go`, `internal/container/start.go`
+  (`filterHostEnv`)
 - localstack-mcp-server `90240d6`: `src/lib/localstack/platform.client.ts`
 
 ## Required changes
 
-### 1. Platform API: accept the token in a header
+### 1. Platform API: accept the token in a Bearer header
 
 `api.localstack.cloud` must accept the token as
 `Authorization: Bearer <token>` on these endpoints:
@@ -97,9 +155,13 @@ Code references, at the commits checked for this spec:
 When the header is present, the server uses the header and ignores
 `credentials.token` in the body. The body field stays for older clients.
 
-The proxy can replace a placeholder in `Bearer <placeholder>`, because the
-placeholder is in the header value as plain text. It cannot replace a
-placeholder in a Basic value, because base64 encodes it.
+A Bearer header works with both sbx mechanisms. With a kit credential, the
+proxy writes `Bearer <token>`. With a custom secret, the proxy finds the
+placeholder in `Bearer <placeholder>`, because the value is plain text.
+
+Basic with an empty username could also work with a kit credential, if sbx
+accepts an empty `username`. This is not documented, so Bearer is
+recommended.
 
 ### 2. Licensing: a decryption key that does not need the token
 
@@ -115,86 +177,92 @@ confirm that a scheme without the token is acceptable.
 The cached license check must also work without the token value (see
 [Open questions](#open-questions)).
 
+The proxy masks secret values in responses. A license response must not
+contain the token, or the proxy changes the response.
+
 ### 3. Emulator: send the token only in a header
 
-- Send the token as `Authorization: Bearer <token>` in the license request
-  and the activation request. Do not put it in the body when the new scheme
-  is used.
-- Use `Authorization: Bearer <token>` for Cloud Pods and other platform
+- Send `Authorization: Bearer <value>` in the license request and the
+  activation request. `<value>` is the value of `LOCALSTACK_AUTH_TOKEN`,
+  real or sentinel. Do not put it in the body when the new scheme is used.
+- Use `Authorization: Bearer <value>` for Cloud Pods and other platform
   calls.
-- Accept a placeholder in the token check. See
-  [Placeholder format](#4-placeholder-format).
-- Trust the sbx proxy CA for HTTPS requests to `api.localstack.cloud`. The
-  proxy must read the request to change its headers. The emulator runs in a
-  container of the sandbox Docker daemon, and that container does not have
-  the sandbox CA bundle today (see [Open questions](#open-questions)).
+- Accept the sentinel in the token check. See
+  [Sentinel value](#4-sentinel-value).
+- Send requests to `api.localstack.cloud` through `HTTPS_PROXY` when it is
+  set, and trust the CA bundle that `REQUESTS_CA_BUNDLE` (or a LocalStack
+  setting) names. See [Kit](#7-kit) for how the kit sets these.
 
-### 4. Placeholder format
+### 4. Sentinel value
 
-lstk and the emulator check the token format before they use it. A random
-sbx placeholder fails this check. Choose one:
+lstk and the emulator check the token format before they use it. A sentinel
+fails this check. lstk and the emulator must accept the sentinel and skip the
+checksum for it.
 
-- A. Users set a placeholder that has the token format, with
-  `--placeholder`. This needs no code change, but users must make a value
-  with a valid checksum.
-- B. lstk and the emulator accept a reserved prefix, for example
-  `lsproxy-`, and skip the checksum for it. The kit documents
-  `--placeholder 'lsproxy-{rand}'`.
+- Accept the fixed value `proxy-managed`, which the v2 kit format uses.
+- Accept the value that v3 sbx sets for a proxy-managed credential. Confirm
+  this value with the Docker team.
+- Optionally, accept a reserved prefix, for example `lsproxy-`, for users of
+  `sbx secret set-custom --placeholder 'lsproxy-{rand}'`.
 
-Option B is recommended. It is clear in logs, and users do not make
-checksums by hand.
+When the value is a sentinel, lstk and the emulator must not log a format
+error, and they must send the header as usual.
 
 ### 5. lstk
 
-- Send the token as `Authorization: Bearer <token>` in the license check
-  before start, and do not put it in the body.
-- Use `Authorization: Bearer <token>` for Cloud Pods, snapshots, and other
+- Send `Authorization: Bearer <value>` in the license check before start,
+  and do not put the token in the body.
+- Use `Authorization: Bearer <value>` for Cloud Pods, snapshots, and other
   platform calls.
-- Accept the placeholder format from change 4.
-- Pass the placeholder to the emulator container as `LOCALSTACK_AUTH_TOKEN`,
+- Accept the sentinel (change 4).
+- Pass the sentinel to the emulator container as `LOCALSTACK_AUTH_TOKEN`,
   as today.
 
 ### 6. LocalStack MCP server
 
-- Use `Authorization: Bearer <token>` for platform calls.
-- Pass the placeholder to the containers that it starts, as today.
+- Use `Authorization: Bearer <value>` for platform calls.
+- Pass the sentinel to the containers that it starts, as today.
 
 ### 7. Kit
 
 After changes 1 to 6 are released:
 
-- Document the setup in the README and in `docs/security.md`:
-
-  ```console
-  $ printf '%s' "$LOCALSTACK_AUTH_TOKEN" | sbx secret set-custom \
-      --host api.localstack.cloud --env LOCALSTACK_AUTH_TOKEN \
-      --header Authorization --placeholder 'lsproxy-{rand}' --value-stdin
-  $ sbx run --name ls-claude -p 4566:4566 \
-      docker.io/localstack/sbx-localstack-claude:<version> .
-  ```
-
-- Make sure that the network policy allows each host that gets the token,
-  and that the secret uses the same hosts (`--host`). Today this is only
+- Declare the credential with `credential@1`, as in
+  [Kit credential](#kit-credential-credential1): service `localstack`,
+  variable `LOCALSTACK_AUTH_TOKEN`, `proxyManaged: true`, and an `inject`
+  entry for `api.localstack.cloud` with `Authorization: Bearer %s`. Use
+  `optional: true`, so that the `-e LOCALSTACK_AUTH_TOKEN` flow continues to
+  work without a binding.
+- Keep each `inject` domain in the network allow list. Today this is only
   `api.localstack.cloud`. If a component sends the token to another host,
   add that host to both.
+- Send the emulator traffic through the forward proxy. The kit config gives
+  the container `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` from the sandbox,
+  for example as `LOCALSTACK_*` variables or in the `[env.sandbox]` profile.
+  `NO_PROXY` must keep `localhost`, `localhost.localstack.cloud`, and the
+  other local names, so that traffic inside the sandbox does not go to the
+  proxy.
+- Give the container the proxy CA. A startup hook writes
+  `PROXY_CA_CERT_B64` to a file, and the kit mounts the file into the
+  container and points `REQUESTS_CA_BUNDLE` at a bundle that has the system
+  CAs and the proxy CA. Keep the system CA bundle intact.
+- Document the setup in the README and in `docs/security.md`, with the
+  command that stores and binds the token.
 - Set the minimum LocalStack and lstk versions. `lskit-start` records a
-  clear status when the token is a placeholder and the LocalStack image is
+  clear status when the token is a sentinel and the LocalStack image is
   older than the minimum version.
-- Keep the `-e LOCALSTACK_AUTH_TOKEN` flow.
-- Add a smoke test with a placeholder. It checks that LocalStack starts, that
-  a Pro feature works, and that the real token is not in the sandbox
-  environment, in `docker inspect` of the emulator container, or in
+- Add a smoke test with the kit credential. It checks that LocalStack
+  starts, that a Pro feature works, that `sbx policy log` shows the license
+  requests on the forward proxy, and that the real token is not in the
+  sandbox environment, in `docker inspect` of the emulator container, or in
   `/proc/*/environ`.
-- Find out if the kit descriptor can declare the credential, so that sbx
-  asks for it on the first run (see [Open questions](#open-questions)).
 
 ## Remaining risk
 
-The placeholder protects the token value. It does not stop the agent from
-using the token. Each request from the sandbox to `api.localstack.cloud` with
-the placeholder gets the real token from the proxy. The agent can call the
-platform API with the permissions of the token, for example to read or
-delete Cloud Pods.
+The proxy protects the token value. It does not stop the agent from using
+the token. Each request from the sandbox to `api.localstack.cloud` through
+the forward proxy gets the real token. The agent can call the platform API
+with the permissions of the token, for example to read or delete Cloud Pods.
 
 The change removes the risk that the token leaks out of the sandbox, for
 example in a commit, a log, or an upload. After the sandbox is deleted, the
@@ -204,13 +272,14 @@ agent cannot use the token. `docs/security.md` must describe this limit.
 
 - Older emulators, lstk, and MCP server versions continue to send the token
   in the body or in a Basic header. The platform API continues to accept both.
-- With an older client, a placeholder fails, and the license request returns
+- With an older client, a sentinel fails, and the license request returns
   an error. The kit status must point to the minimum versions.
 - The `-e LOCALSTACK_AUTH_TOKEN` flow does not change.
 
 ## Acceptance criteria
 
-- With the token in the sbx secret store and no `-e LOCALSTACK_AUTH_TOKEN`:
+- With the token bound to the kit credential and no
+  `-e LOCALSTACK_AUTH_TOKEN`:
   - `lskit-status` shows `running`.
   - A Pro service (for example ECS or Lambda layers) works.
   - `lstk snapshot save` and a Cloud Pods call through the MCP server work.
@@ -222,16 +291,12 @@ agent cannot use the token. `docs/security.md` must describe this limit.
 
 1. What does the emulator do with the token in the cached license check? Can
    it do this without the token value?
-2. How does a container of the sandbox Docker daemon get the sbx proxy CA?
-   Does the sandbox give a CA bundle path that the kit can mount into the
-   emulator container?
-3. Does the proxy change headers for traffic from containers of the sandbox
-   Docker daemon, or only for traffic from sandbox processes?
-4. Can a v3 kit declare a custom secret (host, variable, header), so that sbx
-   asks the user for the token on the first run?
-5. Which team owns each change: platform API, licensing, emulator, lstk, MCP
+2. What exact sentinel does sbx set for a v3 `proxyManaged` credential?
+3. Does the proxy add the `Authorization` header when the request does not
+   have one, or does it only overwrite a header that is present?
+4. Can the emulator container reach the forward proxy at the address in the
+   sandbox `HTTPS_PROXY`, or does it need a different address?
+5. What command stores the token for a kit-declared service such as
+   `localstack`, and how does the user bind it?
+6. Which team owns each change: platform API, licensing, emulator, lstk, MCP
    server?
-6. Is the proxy-managed value from the Docker model the same as the
-   `set-custom` placeholder, or a fixed value such as `proxy_managed`? A
-   fixed value affects the choice in
-   [Placeholder format](#4-placeholder-format).
